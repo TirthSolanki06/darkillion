@@ -54,27 +54,33 @@ export function MultiplayerRoom({
   const lastReactionIdRef = useRef<string | null>(null);
   const autoSubmittedRoundRef = useRef<number>(-1);
   const lastTickSecRef = useRef<number>(-1);
+  const leavingRef = useRef<boolean>(false);
+  const pollAbortRef = useRef<AbortController | null>(null);
 
   const isHost = room.hostId === playerId;
   const me = room.players.find((p) => p.id === playerId) ?? null;
 
-  // Poll server room state smoothly (1.2s during rounds, 2s in waiting/reveal)
+  // Poll server room state smoothly (1.1s during rounds, 1.8s in waiting/reveal)
   useEffect(() => {
     let active = true;
     const poll = async () => {
+      if (!active || leavingRef.current) return;
+      pollAbortRef.current?.abort();
+      const controller = new AbortController();
+      pollAbortRef.current = controller;
       try {
         const res = await fetch(
           `/api/rooms/${room.code}?playerId=${encodeURIComponent(playerId)}`,
-          { cache: 'no-store' }
+          { cache: 'no-store', signal: controller.signal }
         );
-        if (!res.ok || !active) return;
+        if (!res.ok || !active || leavingRef.current) return;
         const data = (await res.json()) as { room?: PublicRoomView };
-        if (data.room && active) {
+        if (data.room && active && !leavingRef.current) {
           setRoom(data.room);
           setClockOffsetMs(data.room.serverNow - Date.now());
         }
       } catch {
-        // ignore transient glitch
+        // ignore abort / transient glitch
       }
     };
     const intervalMs =
@@ -83,6 +89,7 @@ export function MultiplayerRoom({
     return () => {
       active = false;
       clearInterval(id);
+      pollAbortRef.current?.abort();
     };
   }, [room.code, room.status, playerId]);
 
@@ -266,6 +273,8 @@ export function MultiplayerRoom({
   };
 
   const handleLeave = async () => {
+    leavingRef.current = true;
+    pollAbortRef.current?.abort();
     try {
       await fetch(`/api/rooms/${room.code}/leave`, {
         method: 'POST',

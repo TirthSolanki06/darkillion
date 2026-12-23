@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAllCategories, TOTAL_PROMPT_COUNT } from '@/lib/prompts';
 import { getScoringMode } from '@/lib/scoring';
-import { isRedisConfigured } from '@/lib/store';
+import { getRedisSource, isRedisConfigured } from '@/lib/store';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,6 +13,7 @@ export async function GET() {
     categories: getAllCategories(),
     scoringMode: getScoringMode(),
     roomStore: isRedisConfigured() ? 'redis' : 'local',
+    redisSource: getRedisSource(),
     languages: ['English', 'Hindi', 'Gujarati', 'Hinglish', 'Gujlish'],
   });
 }

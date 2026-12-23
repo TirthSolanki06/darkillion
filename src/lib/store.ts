@@ -17,13 +17,68 @@ const g = globalThis as typeof globalThis & {
   __darkillionLocalStore?: LocalStoreData;
 };
 
-function getRedisConfig(): { url: string; token: string } | null {
-  const url =
-    process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '';
-  const token =
-    process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
-  if (!url || !token) return null;
-  return { url: url.replace(/\/$/, ''), token };
+export type RedisConfigSource = 'upstash' | 'kv' | 'prefixed' | 'tcp-only' | 'none';
+
+function getRedisConfig(): {
+  url: string;
+  token: string;
+  source: Exclude<RedisConfigSource, 'tcp-only' | 'none'>;
+} | null {
+  const directUpstashUrl = process.env.UPSTASH_REDIS_REST_URL?.trim();
+  const directUpstashToken = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  if (directUpstashUrl && directUpstashToken) {
+    return {
+      url: directUpstashUrl.replace(/\/$/, ''),
+      token: directUpstashToken,
+      source: 'upstash',
+    };
+  }
+
+  const directKvUrl = process.env.KV_REST_API_URL?.trim();
+  const directKvToken = process.env.KV_REST_API_TOKEN?.trim();
+  if (directKvUrl && directKvToken) {
+    return {
+      url: directKvUrl.replace(/\/$/, ''),
+      token: directKvToken,
+      source: 'kv',
+    };
+  }
+
+  // Handle Vercel Marketplace custom prefixes (e.g. DARKILLION_KV_REST_API_URL)
+  const envEntries = Object.entries(process.env);
+  for (const [key, val] of envEntries) {
+    if (!val) continue;
+    if (key.endsWith('_UPSTASH_REDIS_REST_URL')) {
+      const prefix = key.slice(0, -'_UPSTASH_REDIS_REST_URL'.length);
+      const token = process.env[`${prefix}_UPSTASH_REDIS_REST_TOKEN`]?.trim();
+      if (token) {
+        return { url: val.trim().replace(/\/$/, ''), token, source: 'prefixed' };
+      }
+    }
+    if (key.endsWith('_KV_REST_API_URL')) {
+      const prefix = key.slice(0, -'_KV_REST_API_URL'.length);
+      const token = process.env[`${prefix}_KV_REST_API_TOKEN`]?.trim();
+      if (token) {
+        return { url: val.trim().replace(/\/$/, ''), token, source: 'prefixed' };
+      }
+    }
+  }
+
+  return null;
+}
+
+export function getRedisSource(): RedisConfigSource {
+  const cfg = getRedisConfig();
+  if (cfg) return cfg.source;
+  const hasTcpOnly = Object.keys(process.env).some(
+    (k) =>
+      (k === 'REDIS_URL' ||
+        k === 'KV_URL' ||
+        k.endsWith('_REDIS_URL') ||
+        k.endsWith('_KV_URL')) &&
+      Boolean(process.env[k]?.trim())
+  );
+  return hasTcpOnly ? 'tcp-only' : 'none';
 }
 
 export function isRedisConfigured(): boolean {
